@@ -19,6 +19,7 @@ import os
 import smtplib
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
@@ -28,6 +29,12 @@ import requests
 # equivalent endpoint now 401s without a (free but signup-required) API
 # key, which is why this isn't using that instead.
 PRICE_HISTORY_URL = "https://api.blockchain.info/charts/market-price"
+
+# The schedule fires Monday 00:00 UTC (= Sunday evening here) on purpose,
+# but the date shown in the email should match the recipient's calendar
+# day, not UTC's - otherwise a report sent Sunday evening reads as if it
+# were written a day in the future.
+REPORT_TIMEZONE = ZoneInfo("America/Chicago")
 
 # Actual halving dates through the 4th; 5th-7th are projections, each the
 # last confirmed date + 1461 days (210,000 blocks x the 10-minute block
@@ -260,7 +267,7 @@ def send_email(subject: str, html: str, plain: str):
 
 def main():
     closes, source_note = fetch_prices()
-    report_date = dt.datetime.now(dt.timezone.utc).date()
+    report_date = dt.datetime.now(REPORT_TIMEZONE).date()
 
     stretch = compute_stretch(closes)
     halving = compute_halving(report_date)
