@@ -28,8 +28,13 @@ import requests
 
 # blockchain.com's charts API - free, no key, no signup. CoinGecko's
 # equivalent endpoint now 401s without a (free but signup-required) API
-# key, which is why this isn't using that instead.
+# key, which is why this isn't using that instead. Its daily series buckets
+# one point per UTC calendar day, and that day's point isn't published
+# until some time after the day is actually over - so the live ticker
+# below overlays today's real price on top of it, rather than trusting
+# whatever this series' last row happens to say "today".
 PRICE_HISTORY_URL = "https://api.blockchain.info/charts/market-price"
+LIVE_TICKER_URL = "https://blockchain.info/ticker"
 
 # The schedule fires Monday 00:00 UTC (= Sunday evening here) on purpose,
 # but the date shown in the email should match the recipient's calendar
@@ -71,7 +76,27 @@ def fetch_prices() -> tuple[pd.Series, str]:
     closes = pd.Series(prices, index=pd.DatetimeIndex(dates), name="close")
     closes = closes[closes > 0]  # drop the pre-trading placeholder zeros at the start of the series
     closes = closes[~closes.index.duplicated(keep="last")].sort_index()
-    return closes, f"blockchain.info (live), {closes.index[0].date()} to {closes.index[-1].date()}"
+    return closes, f"{closes.index[0].date()} to {closes.index[-1].date()}"
+
+
+def fetch_live_price() -> float:
+    resp = requests.get(LIVE_TICKER_URL, timeout=15)
+    resp.raise_for_status()
+    return float(resp.json()["USD"]["last"])
+
+
+def overlay_live_price(closes: pd.Series) -> tuple[pd.Series, dt.date]:
+    """
+    Replaces whatever closes' last row says "today" (UTC) with the actual
+    live ticker price - the daily chart series' most recent row is stale by
+    construction, not by bug, since a day's point can't be finalized until
+    the day is over.
+    """
+    live_price = fetch_live_price()
+    today = dt.datetime.now(dt.timezone.utc).date()
+    closes = closes[closes.index.date != today]
+    closes.loc[pd.Timestamp(today)] = live_price
+    return closes.sort_index(), today
 
 
 def last_commit_date() -> dt.date | None:
@@ -289,7 +314,9 @@ def send_email(subject: str, html: str, plain: str):
 
 
 def main():
-    closes, source_note = fetch_prices()
+    closes, history_range = fetch_prices()
+    closes, live_date = overlay_live_price(closes)
+    source_note = f"blockchain.info daily history ({history_range}) with today's price ({live_date}) from its live ticker"
     report_date = dt.datetime.now(REPORT_TIMEZONE).date()
 
     stretch = compute_stretch(closes)
