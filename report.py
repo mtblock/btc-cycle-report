@@ -2,8 +2,8 @@
 Standalone weekly BTC cycle report: no credentials, no personal data, no
 trading positions - just public price history in, an HTML email out. Meant
 to run on GitHub Actions, which (unlike a Claude cloud routine's sandboxed
-egress) has normal outbound internet access, so it can hit real data APIs
-directly instead of falling back to a laggy static mirror.
+egress) has normal outbound internet access, so it can hit CoinGecko
+directly for same-day data rather than a delayed static mirror.
 
 Three independent situational-awareness datapoints, deliberately not
 blended into a single verdict: how stretched price is (z-score/Mayer/30d
@@ -25,7 +25,6 @@ import pandas as pd
 import requests
 
 COINGECKO_URL = "https://api.coingecko.com/api/v3/coins/bitcoin/market_chart"
-GITHUB_CSV_URL = "https://raw.githubusercontent.com/rcaljouw/btc-price-history/main/data/btc-usd-daily.csv"
 
 # Actual halving dates through the 4th; 5th-7th are projections, each the
 # last confirmed date + 1461 days (210,000 blocks x the 10-minute block
@@ -50,24 +49,14 @@ MARGIN_DAYS = 20  # flag a close/marginal call when this near an active window's
 
 
 def fetch_prices() -> tuple[pd.Series, str]:
-    """Daily close prices indexed by date, plus a note on which source was used."""
-    try:
-        resp = requests.get(COINGECKO_URL, params={"vs_currency": "usd", "days": "max", "interval": "daily"}, timeout=30)
-        resp.raise_for_status()
-        points = resp.json()["prices"]
-        dates = [dt.datetime.fromtimestamp(ms / 1000, tz=dt.timezone.utc).date() for ms, _ in points]
-        closes = pd.Series([p for _, p in points], index=pd.DatetimeIndex(dates), name="close")
-        closes = closes[~closes.index.duplicated(keep="last")].sort_index()
-        return closes, f"CoinGecko (live), {closes.index[0].date()} to {closes.index[-1].date()}"
-    except requests.RequestException:
-        pass
-
-    resp = requests.get(GITHUB_CSV_URL, timeout=30)
+    """Daily close prices indexed by date, plus a note on the source."""
+    resp = requests.get(COINGECKO_URL, params={"vs_currency": "usd", "days": "max", "interval": "daily"}, timeout=30)
     resp.raise_for_status()
-    df = pd.read_csv(pd.io.common.StringIO(resp.text), parse_dates=["date"])
-    df = df.sort_values("date").drop_duplicates(subset="date", keep="last").set_index("date")
-    closes = df["close"]
-    return closes, f"GitHub CSV fallback (rcaljouw/btc-price-history, Bitstamp-sourced), {closes.index[0].date()} to {closes.index[-1].date()}"
+    points = resp.json()["prices"]
+    dates = [dt.datetime.fromtimestamp(ms / 1000, tz=dt.timezone.utc).date() for ms, _ in points]
+    closes = pd.Series([p for _, p in points], index=pd.DatetimeIndex(dates), name="close")
+    closes = closes[~closes.index.duplicated(keep="last")].sort_index()
+    return closes, f"CoinGecko (live), {closes.index[0].date()} to {closes.index[-1].date()}"
 
 
 def percentile_rank(value: float, series: pd.Series) -> float:

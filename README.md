@@ -19,8 +19,7 @@ A version of this ran as a Claude cloud routine, but that sandbox's network
 policy blocks direct calls to crypto price APIs (CoinGecko, CoinCap, etc.),
 forcing a fallback to a statically-mirrored CSV that lagged 1-2 days behind
 real time. GitHub Actions runners have normal outbound internet access, so
-this version hits CoinGecko directly (with that same CSV as a fallback if
-CoinGecko is ever unreachable or rate-limited).
+this version hits CoinGecko directly - no fallback, no delayed mirror.
 
 ## Setup
 
