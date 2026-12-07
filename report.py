@@ -85,18 +85,18 @@ def fetch_live_price() -> float:
     return float(resp.json()["USD"]["last"])
 
 
-def overlay_live_price(closes: pd.Series) -> tuple[pd.Series, dt.date]:
+def overlay_live_price(closes: pd.Series, today: dt.date) -> pd.Series:
     """
-    Replaces whatever closes' last row says "today" (UTC) with the actual
-    live ticker price - the daily chart series' most recent row is stale by
+    Replaces whatever closes' last row says "today" with the actual live
+    ticker price - the daily chart series' most recent row is stale by
     construction, not by bug, since a day's point can't be finalized until
-    the day is over.
+    the day is over. `today` is the caller's single definition of "today"
+    (report_date) - this doesn't get to invent its own.
     """
     live_price = fetch_live_price()
-    today = dt.datetime.now(dt.timezone.utc).date()
     closes = closes[closes.index.date != today]
     closes.loc[pd.Timestamp(today)] = live_price
-    return closes.sort_index(), today
+    return closes.sort_index()
 
 
 def last_commit_date() -> dt.date | None:
@@ -314,10 +314,11 @@ def send_email(subject: str, html: str, plain: str):
 
 
 def main():
-    closes, history_range = fetch_prices()
-    closes, live_date = overlay_live_price(closes)
-    source_note = f"blockchain.info daily history ({history_range}) with today's price ({live_date}) from its live ticker"
     report_date = dt.datetime.now(REPORT_TIMEZONE).date()
+
+    closes, history_range = fetch_prices()
+    closes = overlay_live_price(closes, report_date)
+    source_note = f"blockchain.info daily history ({history_range}) with today's price ({report_date}) from its live ticker"
 
     stretch = compute_stretch(closes)
     halving = compute_halving(report_date)
