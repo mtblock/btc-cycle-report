@@ -17,6 +17,7 @@ meaning).
 import datetime as dt
 import os
 import smtplib
+import subprocess
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from zoneinfo import ZoneInfo
@@ -35,6 +36,8 @@ PRICE_HISTORY_URL = "https://api.blockchain.info/charts/market-price"
 # day, not UTC's - otherwise a report sent Sunday evening reads as if it
 # were written a day in the future.
 REPORT_TIMEZONE = ZoneInfo("America/Chicago")
+
+REPO_URL = "https://github.com/mtblock/btc-cycle-report"
 
 # Actual halving dates through the 4th; 5th-7th are projections, each the
 # last confirmed date + 1461 days (210,000 blocks x the 10-minute block
@@ -69,6 +72,15 @@ def fetch_prices() -> tuple[pd.Series, str]:
     closes = closes[closes > 0]  # drop the pre-trading placeholder zeros at the start of the series
     closes = closes[~closes.index.duplicated(keep="last")].sort_index()
     return closes, f"blockchain.info (live), {closes.index[0].date()} to {closes.index[-1].date()}"
+
+
+def last_commit_date() -> dt.date | None:
+    """None if this isn't running inside a git checkout (e.g. a stripped-down local test)."""
+    try:
+        result = subprocess.run(["git", "log", "-1", "--format=%cI"], capture_output=True, text=True, check=True)
+        return dt.datetime.fromisoformat(result.stdout.strip()).date()
+    except (subprocess.CalledProcessError, FileNotFoundError, ValueError):
+        return None
 
 
 def percentile_rank(value: float, series: pd.Series) -> float:
@@ -202,7 +214,10 @@ def build_headline(stretch: dict, halving: dict, pi: dict) -> tuple[str, str]:
     return headline, color
 
 
-def build_html(stretch: dict, halving: dict, pi: dict, headline: str, headline_color: str, source_note: str, report_date: dt.date) -> str:
+def build_html(
+    stretch: dict, halving: dict, pi: dict, headline: str, headline_color: str,
+    source_note: str, report_date: dt.date, days_since_commit: int | None,
+) -> str:
     pi_color = "#c0392b" if pi["triggered"] else "#5a5a5a"
     pi_status = "TRIGGERED - ratio has crossed 1.0 (historical top signal)" if pi["triggered"] \
         else f"not triggered - ratio is at {pi['ratio']:.0%} of the 1.0 sell level"
@@ -210,6 +225,11 @@ def build_html(stretch: dict, halving: dict, pi: dict, headline: str, headline_c
     cell = 'style="padding:3px 0;color:#666;background-color:#ffffff;"'
     val = 'style="padding:3px 0;text-align:right;color:#222;background-color:#ffffff;"'
     val_bold = 'style="padding:3px 0;text-align:right;font-weight:600;background-color:#ffffff;color:{}"'
+
+    if days_since_commit is None:
+        commit_note = ""
+    else:
+        commit_note = f" {days_since_commit} days since the last commit to the repo (GitHub disables the schedule after 60 idle days)."
 
     return f"""<html><head><meta name="color-scheme" content="light"><meta name="supported-color-schemes" content="light"></head>
 <body style="margin:0;padding:0;background-color:#ffffff;" bgcolor="#ffffff">
@@ -243,6 +263,9 @@ def build_html(stretch: dict, halving: dict, pi: dict, headline: str, headline_c
     <div style="font-size:11px;color:#999;background-color:#ffffff;padding-top:10px;border-top:1px solid #eee;margin-top:10px;">
       Data source: {source_note}. Situational awareness only - not a trade signal, not tied to any position.
     </div>
+    <div style="font-size:11px;color:#999;background-color:#ffffff;padding-top:6px;">
+      <a href="{REPO_URL}" style="color:#5a5a5a;">{REPO_URL}</a>{commit_note}
+    </div>
   </div>
 </div>
 </body></html>"""
@@ -273,8 +296,13 @@ def main():
     halving = compute_halving(report_date)
     pi = compute_pi_cycle(closes)
 
+    days_since_commit = None
+    commit_date = last_commit_date()
+    if commit_date is not None:
+        days_since_commit = (report_date - commit_date).days
+
     headline, headline_color = build_headline(stretch, halving, pi)
-    html = build_html(stretch, halving, pi, headline, headline_color, source_note, report_date)
+    html = build_html(stretch, halving, pi, headline, headline_color, source_note, report_date, days_since_commit)
     subject = f"BTC Cycle Report - {report_date} - {stretch['classification']}"
 
     print(headline)
