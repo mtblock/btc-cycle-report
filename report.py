@@ -2,8 +2,8 @@
 Standalone weekly BTC cycle report: no credentials, no personal data, no
 trading positions - just public price history in, an HTML email out. Meant
 to run on GitHub Actions, which (unlike a Claude cloud routine's sandboxed
-egress) has normal outbound internet access, so it can hit CoinGecko
-directly for same-day data rather than a delayed static mirror.
+egress) has normal outbound internet access, so it can hit a live price
+API directly for same-day data rather than a delayed static mirror.
 
 Three independent situational-awareness datapoints, deliberately not
 blended into a single verdict: how stretched price is (z-score/Mayer/30d
@@ -24,7 +24,10 @@ import numpy as np
 import pandas as pd
 import requests
 
-COINGECKO_URL = "https://api.coingecko.com/api/v3/coins/bitcoin/market_chart"
+# blockchain.com's charts API - free, no key, no signup. CoinGecko's
+# equivalent endpoint now 401s without a (free but signup-required) API
+# key, which is why this isn't using that instead.
+PRICE_HISTORY_URL = "https://api.blockchain.info/charts/market-price"
 
 # Actual halving dates through the 4th; 5th-7th are projections, each the
 # last confirmed date + 1461 days (210,000 blocks x the 10-minute block
@@ -50,13 +53,15 @@ MARGIN_DAYS = 20  # flag a close/marginal call when this near an active window's
 
 def fetch_prices() -> tuple[pd.Series, str]:
     """Daily close prices indexed by date, plus a note on the source."""
-    resp = requests.get(COINGECKO_URL, params={"vs_currency": "usd", "days": "max", "interval": "daily"}, timeout=30)
+    resp = requests.get(PRICE_HISTORY_URL, params={"timespan": "all", "format": "json", "sampled": "false"}, timeout=30)
     resp.raise_for_status()
-    points = resp.json()["prices"]
-    dates = [dt.datetime.fromtimestamp(ms / 1000, tz=dt.timezone.utc).date() for ms, _ in points]
-    closes = pd.Series([p for _, p in points], index=pd.DatetimeIndex(dates), name="close")
+    values = resp.json()["values"]
+    dates = [dt.datetime.fromtimestamp(v["x"], tz=dt.timezone.utc).date() for v in values]
+    prices = [v["y"] for v in values]
+    closes = pd.Series(prices, index=pd.DatetimeIndex(dates), name="close")
+    closes = closes[closes > 0]  # drop the pre-trading placeholder zeros at the start of the series
     closes = closes[~closes.index.duplicated(keep="last")].sort_index()
-    return closes, f"CoinGecko (live), {closes.index[0].date()} to {closes.index[-1].date()}"
+    return closes, f"blockchain.info (live), {closes.index[0].date()} to {closes.index[-1].date()}"
 
 
 def percentile_rank(value: float, series: pd.Series) -> float:
